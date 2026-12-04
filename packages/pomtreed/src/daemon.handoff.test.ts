@@ -151,6 +151,15 @@ test("an oversized failed summary is stored without bidi or zero-width character
   assert.match(summary, /\u2026 \[truncated \d+ chars\]$/);
 });
 
+test("an oversized multibyte failed summary is capped at MAX_HANDOFF_BYTES bytes, not characters", async () => {
+  const t = setup(async (c) => void (await post(c, { status: "failed", result: { summary: "\u65e5".repeat(4000) } })));
+  const a = await t.spawn();
+  await t.orchestrator.idle();
+  const summary = ((await get(t, a.id)).result as { summary: string }).summary;
+  assert.ok(Buffer.byteLength(summary) <= 8192, `${Buffer.byteLength(summary)} bytes`);
+  assert.match(summary, /\u2026 \[truncated \d+ chars\]$/);
+});
+
 test("reap reports no merge outcome for a failed child or a succeeded one", async () => {
   const out: Record<string, { merge?: { status: string; detail: string } }> = {};
   const t = setup(async (c) => {

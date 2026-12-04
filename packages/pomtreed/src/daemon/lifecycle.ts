@@ -118,6 +118,7 @@ import {
   HANDOFF_REQUIRED,
   SIGNAL_HANDOFF_CHARS,
   clipAgentText,
+  clipAgentTextBytes,
   clipText,
   handoffOf,
   usd,
@@ -1063,7 +1064,7 @@ export class Lifecycle {
     if (Buffer.byteLength(h.summary) > MAX_HANDOFF_BYTES) {
       if (status === "succeeded")
         throw new LifecycleError(400, `handoff summary is too long (max ${MAX_HANDOFF_BYTES} bytes); shorten it and put detail in files`);
-      result = { ...h, summary: clipAgentText(h.summary, MAX_HANDOFF_BYTES) };
+      result = { ...h, summary: clipAgentTextBytes(h.summary, MAX_HANDOFF_BYTES) };
     }
     return result;
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clipAgentText } from "./daemon-util.ts";
+import { clipAgentText, clipAgentTextBytes } from "./daemon-util.ts";
 
 test("clipAgentText removes each invisible class", () => {
   const cases: [string, string][] = [
@@ -20,4 +20,24 @@ test("clipAgentText still strips control characters and caps with the marker, co
 
 test("clipAgentText leaves ordinary visible text unchanged", () => {
   for (const s of ["line one\n\tindented", "café naïve Ångström", "日本語のテキスト", "ok 👍 done"]) assert.equal(clipAgentText(s, 100), s);
+});
+
+test("clipAgentTextBytes keeps the result within the byte cap for ASCII and 2/3/4-byte characters, marker included", () => {
+  for (const ch of ["a", "é", "日", "👍"]) {
+    for (const cap of [60, 61, 62, 63, 64, 100]) {
+      const out = clipAgentTextBytes(ch.repeat(500), cap);
+      assert.ok(Buffer.byteLength(out) <= cap, `${ch} cap ${cap}: ${Buffer.byteLength(out)}`);
+      assert.match(out, /… \[truncated \d+ chars\]$/);
+      assert.ok(!out.includes("\ufffd"), "no split code point");
+    }
+  }
+});
+
+test("clipAgentTextBytes reports the removed code points and leaves text within the cap unchanged", () => {
+  const out = clipAgentTextBytes("a".repeat(100), 50);
+  const [, kept, removed] = /^(a*)… \[truncated (\d+) chars\]$/.exec(out)!;
+  assert.equal(kept!.length + Number(removed), 100);
+  assert.ok(Buffer.byteLength(out) <= 50 && Buffer.byteLength(out) >= 48, `${Buffer.byteLength(out)}`);
+  assert.equal(clipAgentTextBytes("日本語", 9), "日本語");
+  assert.equal(clipAgentTextBytes("a\u202eb\u0000c", 3), "abc");
 });
