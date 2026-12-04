@@ -414,7 +414,10 @@ jobs:
           tail -n 60 test-podman.log || true
 
   # The image tarball is needed only within this run, and at 1 GB or more per run it would push the buildx and pnpm caches out
-  # of the repository's 10 GB cache limit, so it is deleted once every docker group and the podman job are done, whatever their outcome. The only
+  # of the repository's 10 GB cache limit, so it is deleted once every docker group and the podman job have succeeded. When any of them failed or was cancelled the entry is kept:
+  # "Re-run failed jobs" does not re-run the successful image job, so the re-run container jobs must restore this same key (run_id is
+  # stable across attempts), and the re-run of this job deletes it once they pass. Tradeoff: a failed run that is never re-run leaves
+  # its entry until GitHub's 7-day unused eviction, counting against the 10 GB cache limit. The only
   # job with write access to the Actions API, and only to it (GitHub's own gh CLI and GITHUB_TOKEN, nothing new pinned).
   # Skipped on a pull request from a fork: there GITHUB_TOKEN is read-only whatever this job's `permissions` ask for, while the
   # image job's cache save still succeeds (a fork's cache is scoped to the merge ref), so the entry exists, `gh cache list`
@@ -422,7 +425,9 @@ jobs:
   # `pull_request_target`, which would run this workflow with a writable token against unreviewed code.
   cleanup:
     needs: [docker, podman]
-    if: always() && github.event.pull_request.head.repo.fork != true
+    if: >-
+      always() && github.event.pull_request.head.repo.fork != true
+      && needs.docker.result == 'success' && needs.podman.result == 'success'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
