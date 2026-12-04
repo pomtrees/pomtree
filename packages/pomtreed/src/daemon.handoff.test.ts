@@ -160,6 +160,35 @@ test("an oversized multibyte failed summary is capped at MAX_HANDOFF_BYTES bytes
   assert.match(summary, /\u2026 \[truncated \d+ chars\]$/);
 });
 
+test("the resume text's Files list drops bidi and zero-width characters", async () => {
+  let gate!: () => void;
+  const opened = new Promise<void>((r) => (gate = r));
+  const wakes: string[] = [];
+  let pId = "";
+  const t = setup(
+    async (c) => {
+      if (c.prompt === "kid") {
+        await opened;
+        return void (await post(c, { result: { summary: "ok", files: ["a\u202etxt.exe", "b\u200b.md", "caf\u00e9.txt"] } }));
+      }
+      if (c.wake !== undefined) {
+        wakes.push(c.wake);
+        return void (await post(c, { result: { summary: "ok" } }));
+      }
+      pId = c.agent;
+      const kid = (await c.api("POST", "/v1/agents", { task: "kid", idempotencyKey: "k1" })).body as AgentRecord;
+      await c.api("POST", "/v1/agents/self/park", { on: { kind: "child", child: kid.id }, timeoutMs: 60_000, idempotencyKey: "pk" });
+    },
+    { containerConfig: { ...DEFAULT_CONTAINER_CONFIG, "wait.yieldMs": 20 } },
+  );
+  await t.spawn();
+  await until(async () => pId !== "" && (await get(t, pId)).state === "yielded", 30_000);
+  gate();
+  await t.orchestrator.idle();
+  assert.equal(wakes.length, 1);
+  assert.match(wakes[0]!, / Files: atxt\.exe, b\.md, caf\u00e9\.txt\. Branch: /);
+});
+
 test("reap reports no merge outcome for a failed child or a succeeded one", async () => {
   const out: Record<string, { merge?: { status: string; detail: string } }> = {};
   const t = setup(async (c) => {
