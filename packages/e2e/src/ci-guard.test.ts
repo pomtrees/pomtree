@@ -228,15 +228,19 @@ test("every CI job pins its runner image rather than the floating ubuntu-latest 
   );
 });
 
-test("the cleanup job deletes this run's image tarball after the docker groups, whatever their outcome, and only it may write to the Actions API", () => {
+test("the cleanup job deletes this run's image tarball only after every container job succeeded, so a failed-jobs re-run can restore it, and only it may write to the Actions API", () => {
   const yml = readFileSync(WORKFLOW, "utf8");
   const cleanup = jobBlock(yml, "cleanup");
-  // `always()` so a failed or skipped docker group still frees the cache; the fork check because a fork PR's token cannot
-  // delete it and the job would go red (the workflow comment says why that is not fixed with pull_request_target).
-  assert.match(
-    cleanup,
-    /^ {4}if: always\(\) && github\.event\.pull_request\.head\.repo\.fork != true$/m,
-    "it runs after failed or skipped docker groups, except on a fork PR",
+  // `always()` so the job is evaluated after a failure at all, then an explicit success check on both consumers: "Re-run failed
+  // jobs" does not re-run the image job, so a failed or cancelled consumer must leave the cache entry for the re-run to restore.
+  // The fork check because a fork PR's token cannot delete it and the job would go red (the workflow comment says why that is
+  // not fixed with pull_request_target). The `if` may be a folded block, so its lines are joined before comparing.
+  const condition = /^ {4}if: (?:>-?\n((?: {6}.*\n?)+)|(.*))$/m.exec(cleanup);
+  const expression = (condition?.[1] ?? condition?.[2] ?? "").trim().replace(/\s+/g, " ");
+  assert.equal(
+    expression,
+    "always() && github.event.pull_request.head.repo.fork != true && needs.docker.result == 'success' && needs.podman.result == 'success'",
+    "it runs only when docker and podman both succeeded, except on a fork PR",
   );
   assert.equal(yamlValue(cleanup, "KEY"), yamlValue(stepWith(jobBlock(yml, "image"), "actions/cache/save@"), "key"), "it deletes the key the image job saved");
   assert.ok(cleanup.includes('gh cache delete "$KEY"'));
