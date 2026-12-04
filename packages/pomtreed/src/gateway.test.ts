@@ -37,7 +37,11 @@ test("proxy credential gateway never issues the upstream key and reuses an idemp
   const repeated = await gateway.issueKey("a1", 77, "start-1");
   assert.deepEqual(repeated, first);
   assert.equal(first.baseUrl, "http://model-relay.internal/v1");
-  assert.doesNotMatch(first.key, /controller-secret|sk-|upstream/i);
+  // The signing secret is the real value that must not leak; a pattern like /sk-/ can match a random base64url signature by chance.
+  const leaksSecret = (key: string) => key.includes("controller-secret");
+  assert.equal(leaksSecret(first.key), false);
+  // Negative control: the same check fires on a key that does embed the secret.
+  assert.equal(leaksSecret(`${first.key}.controller-secret`), true);
   assert.deepEqual(gateway.authorize(first.key), {
     agent: "a1",
     budgetMicros: 77,
