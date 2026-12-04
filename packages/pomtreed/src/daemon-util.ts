@@ -445,11 +445,14 @@ export const extCallIdFor = (agent: AgentId, extension: string, key: string): st
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+// Control characters other than newline and tab.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences
+const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
 // Truncates agent- or host-supplied text for a human-facing channel: control characters (other than newline/tab) are
 // stripped and an over-length value is cut with a visible marker.
 export function clipText(text: string, max: number): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences
-  const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const clean = text.replace(CONTROL_RE, "");
   return clean.length <= max ? clean : `${clean.slice(0, max)}… [truncated ${clean.length - max} chars]`;
 }
 
@@ -463,13 +466,15 @@ export function clipAgentText(text: string, max: number): string {
 
 // Like clipText, but the result (marker included) is at most `maxBytes` UTF-8 bytes, cut on a code-point boundary.
 export function clipTextBytes(text: string, maxBytes: number): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences
-  const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const clean = text.replace(CONTROL_RE, "");
   if (Buffer.byteLength(clean) <= maxBytes) return clean;
   const points = Array.from(clean);
   const marker = (n: number) => `… [truncated ${n} chars]`;
   // The removed count is at most points.length, so its marker is the longest this cut can need.
-  let budget = maxBytes - Buffer.byteLength(marker(points.length));
+  const room = maxBytes - Buffer.byteLength(marker(points.length));
+  // A cap too small for the marker gets the longest prefix that fits, unmarked.
+  const withMarker = room >= 0;
+  let budget = withMarker ? room : maxBytes;
   let kept = 0;
   for (const ch of points) {
     const size = Buffer.byteLength(ch);
@@ -477,7 +482,8 @@ export function clipTextBytes(text: string, maxBytes: number): string {
     budget -= size;
     kept++;
   }
-  return `${points.slice(0, kept).join("")}${marker(points.length - kept)}`;
+  const prefix = points.slice(0, kept).join("");
+  return withMarker ? `${prefix}${marker(points.length - kept)}` : prefix;
 }
 
 // For agent-bound text with a byte cap: strips invisible characters, then clips by bytes.
