@@ -1834,6 +1834,13 @@ test("spawn --budget accepts $dollars and raw micros; small budgets warn on stde
   }
 });
 
+test("spawn --json keeps stdout a single JSON document and sends the small-budget warning to stderr", async () => {
+  const h = harness(() => ({ status: 201, body: agent }));
+  assert.equal(await run(["spawn", "--task", "t", "--budget", "$0.10", "--json", "--key", "k"], h.io), EXIT.ok);
+  assert.deepEqual(JSON.parse(h.out.join("\n")), agent);
+  assert.match(h.err.join("\n"), /is small for non-trivial work/);
+});
+
 test("formatMoney prints dollars alongside micros", async () => {
   const { formatMoney, parseBudgetFlag } = await import("./ux.ts");
   assert.equal(formatMoney(993_706), "$0.99 (993706 µ$)");
