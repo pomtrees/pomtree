@@ -120,6 +120,7 @@ import {
   clipAgentText,
   clipAgentTextBytes,
   clipText,
+  INVISIBLE_RE,
   handoffOf,
   usd,
   SESSION_FILE,
@@ -2818,7 +2819,7 @@ export class Lifecycle {
         if (c && isDone(c)) {
           const h = handoffOf(c.result);
           const res = h
-            ? ` Handoff: ${clipAgentText(h.summary, SIGNAL_HANDOFF_CHARS)}${Array.isArray(h.files) && h.files.length ? ` Files: ${h.files.join(", ")}.` : ""} Branch: agent/${c.id}.`
+            ? ` Handoff: ${clipAgentText(h.summary, SIGNAL_HANDOFF_CHARS)}${Array.isArray(h.files) && h.files.length ? ` Files: ${h.files.join(", ").replace(INVISIBLE_RE, "")}.` : ""} Branch: agent/${c.id}.`
             : c.result === undefined || c.result === null
               ? ""
               : ` Result: ${clip(typeof c.result === "string" ? c.result : JSON.stringify(c.result), 2000)}`;
