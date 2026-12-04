@@ -7,7 +7,7 @@ Rules for AI agents working in this repo. The standards for any change (what a c
 - **Claim versus proof.** A report that tests pass is a claim; verify by running the check, opening the file or reading the diff.
 - **Skips are findings.** If Docker, a local `pi`, an agent image or another dependency is missing, the gated tests skip with a printed reason. Report the skip; never fake a pass or delete a test.
 - **Secrets.** Never print, echo or log tokens, keys or credentials. Test fixtures are offline and scrubbed of secrets and machine-specific paths; temporary databases and git repos for tests live under `os.tmpdir()` and are cleaned up by the suite.
-- **Git.** Stage files by explicit path, never `git add -A` or a whole directory; rebase, never merge; never `git reset --hard`.
+- **Git.** Stage files by explicit path, never `git add -A` or a whole directory; rebase, never merge; never `git reset --hard`. Do not use the `wave/` prefix for branch names; it is reserved for integration and batch merges.
 - **Spend and side effects.** Anything that costs money or leaves the machine (live model API calls, publishing) needs the maintainer's explicit go-ahead.
 - **Dependencies.** No new npm dependency or build step without discussion; the stack is `node:sqlite`, `node:test` and `tsc`, run directly from source.
 
