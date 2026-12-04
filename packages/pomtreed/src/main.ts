@@ -103,6 +103,27 @@ const onStartupFailure = (err: unknown): void => {
 };
 process.on("uncaughtException", onStartupFailure);
 
+// A SIGINT/SIGTERM while booting must not hit Node's default disposition (exit null, lock and socket left behind). Boot is a chain of
+// awaits, so the handler runs between two of them: it releases what boot has registered so far (newest first), in the order a drain
+// ends with, and exits 0 like a drain on a signal. A second signal is ignored; the exit is synchronous, so nothing runs after the first.
+const bootCleanups: Array<() => void> = [];
+let bootAborted = false;
+const abortBoot = (sig: string): void => {
+  if (bootAborted) return;
+  bootAborted = true;
+  console.error(stamp(`pomtreed: received ${sig} while starting; releasing and exiting`));
+  for (const release of bootCleanups.reverse()) {
+    try {
+      release();
+    } catch (e) {
+      console.error(`pomtreed: release during start-up abort failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  process.exit(0);
+};
+const bootHandlers = (["SIGINT", "SIGTERM"] as const).map((sig) => ({ sig, handler: () => abortBoot(sig) }));
+for (const { sig, handler } of bootHandlers) process.on(sig, handler);
+
 // Configuration: argv and the registry resolve (daemon-config.ts), once, before anything is created or bound. Every refusal
 // prints one line per error and exits CONFIG_EXIT; `pomtreed config show` resolves the same way and prints instead of starting.
 const argv = parseDaemonArgv(process.argv.slice(2));
@@ -271,6 +292,7 @@ mkdirSync(stateDir, { recursive: true, mode: 0o700 });
 // Single-instance guard: an O_EXCL pidfile so a second pomtreed cannot claim the
 // same state dir (and, via recover(), kill the first's containers). Released only if it still names us.
 const releaseStateLock = acquireStateLock(stateDir);
+bootCleanups.push(releaseStateLock);
 const secretFile = join(stateDir, "secret");
 if (!existsSync(secretFile)) writeFileSync(secretFile, randomBytes(32).toString("hex"), { mode: 0o600 });
 const secret = readFileSync(secretFile, "utf8").trim();
@@ -294,6 +316,7 @@ const logBackupPrune = (db: string) => (r: BackupPruneReport) => {
 };
 // openDaemonStore traces the store's journal (trace-context.ts), so every writer handed `journal` stamps each entry's trace context.
 const stores = openDaemonStore(join(stateDir, "pomtreed.sqlite"), { onBackupPrune: logBackupPrune("pomtreed.sqlite") });
+bootCleanups.push(() => stores.close());
 // durable-quota: one store-backed counter set (SPEC rule 6) for web_fetch caps, workflow fetch budgets and host pacing.
 const quota = stores.quotaCounters();
 const journal = stores.journal;
@@ -303,6 +326,7 @@ const stateDb = openStateStore(join(stateDir, "state.sqlite"), {
   generationOf: stores.generationOf,
   onBackupPrune: logBackupPrune("state.sqlite"),
 });
+bootCleanups.push(() => stateDb.close());
 const reportsDir = cfg["report.dir"] || join(stateDir, "reports");
 const reportStore = new DirReportStore({ root: reportsDir, registry: stores.registry });
 const reportMaxBytes = cfg["report.maxBytes"];
@@ -944,6 +968,7 @@ await daemon.recoverMerges().then(
   (e) => console.error(`pomtreed: merge recovery failed: ${e instanceof Error ? e.message : String(e)}`),
 );
 const server = await listen(daemon, socketPath, { readyzAllowSandboxDown: cfg["readyz.allowSandboxDown"], egressAuditStatus: () => egressAudit.status() });
+bootCleanups.push(() => server.close()); // unlinks the socket file
 let agentServer: Server | null = null;
 let extraAgentServers: Server[] = [];
 if (agentListen !== "off") {
@@ -1193,6 +1218,7 @@ const drain = (reason: string, exitCode: number, journalError = true): void => {
 };
 
 process.off("uncaughtException", onStartupFailure);
+for (const { sig, handler } of bootHandlers) process.off(sig, handler);
 process.on("unhandledRejection", (reason) => {
   drain(`unhandled rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`, 1);
 });

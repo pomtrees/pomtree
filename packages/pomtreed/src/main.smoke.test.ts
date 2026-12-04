@@ -35,7 +35,7 @@ function stubDockerDir(root: string): string {
   const file = join(dir, "docker");
   writeFileSync(
     file,
-    `#!/bin/sh\n[ "$1 $2 $3" = "network inspect bridge" ] && { echo ${STUB_GATEWAY}; exit 0; }\necho "Cannot connect to the Docker daemon at unix:///absent.sock. Is the docker daemon running?" >&2\nexit 1\n`,
+    `#!/bin/sh\n[ -n "$STUB_DOCKER_RUN_HANG" ] && [ "$1" = run ] && { : > "$STUB_DOCKER_RUN_HANG"; exec sleep 10; }\n[ "$1 $2 $3" = "network inspect bridge" ] && { echo ${STUB_GATEWAY}; exit 0; }\necho "Cannot connect to the Docker daemon at unix:///absent.sock. Is the docker daemon running?" >&2\nexit 1\n`,
     { mode: 0o755 },
   );
   // A podman-selected boot must never run the machine's real podman either: every podman subcommand fails, as with no engine.
@@ -230,6 +230,34 @@ test("pomtreed boots offline, tightens the state dir, answers /readyz, warns on 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// A signal while booting: the stub docker hangs the egress-image check (after the lock, stores and state are open, before any listener) and
+// touches a marker file, so the signal lands at a known point mid-boot instead of racing a boot that takes ~200 ms.
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  test(`pomtreed exits 0, releases its lock and socket, and never reports listening when ${sig} arrives while booting`, async () => {
+    const root = mkdtempSync(join(tmpdir(), "pomtreed-smoke-"));
+    try {
+      const hung = join(root, "docker-run-hung");
+      const b = boot({ STUB_DOCKER_RUN_HANG: hung }, root, await freePort());
+      try {
+        const lock = join(root, "s", "pomtreed.lock");
+        await until(async () => (existsSync(hung) ? true : undefined));
+        assert.equal(existsSync(lock), true, "boot holds the lock when the signal arrives");
+        b.child.kill(sig);
+        b.child.kill(sig); // a second signal during the abort is ignored, not a double release
+        assert.equal(await b.exited, 0, b.log());
+        assert.match(b.log(), new RegExp(`received ${sig} while starting`), "the signal landed before boot finished");
+        assert.doesNotMatch(b.log(), /pomtreed listening on|release during start-up abort failed|store close failed/);
+        assert.equal(existsSync(lock), false, "the state lock is released");
+        assert.equal(existsSync(join(root, "p.sock")), false, "no stale socket file is left");
+      } finally {
+        b.child.kill("SIGKILL");
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("pomtreed refuses to start when the engine setting is one the LocalEngine refuses (a remote DOCKER_HOST), before any state", async () => {
   const root = mkdtempSync(join(tmpdir(), "pomtreed-smoke-"));
