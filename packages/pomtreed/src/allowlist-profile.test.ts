@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ALLOWLIST_PROFILE_TOOLS } from "@pomtree/agent-image";
 import { ALLOWLIST_PROFILES, MAX_TOOL_DETAILS_BYTES, SYSTEM_PROMPT_MAX_BYTES, TOOL_DETAILS_DROP_KEY, type SpawnSpec, type Template } from "@pomtree/core";
 import { PI_EVENTS_EXT, PI_EXT_LOADOUT, PI_ISOLATION_FLAGS, piArgv } from "@pomtree/harness-pi";
@@ -195,13 +196,13 @@ test("a spec systemPrompt is appended as one --append-system-prompt value before
     const plain = harnessArgv("task", base, loadout);
     for (const none of [undefined, null, ""]) assert.deepEqual(harnessArgv("task", { ...base, systemPrompt: none }, loadout), plain);
     const argv = harnessArgv("task", { ...base, systemPrompt: sp }, loadout);
-    assert.deepEqual(argv.slice(-4), ["--append-system-prompt", sp, "--", "task"]);
+    assert.deepEqual(argv.slice(-4), ["--append-system-prompt", `${sp}\n`, "--", "task"]);
     assert.deepEqual(argv.slice(0, -4), plain.slice(0, -2), "only the two added elements differ");
-    assert.equal(guideOf(argv).includes(sp), true);
+    assert.equal(guideOf(argv).includes(`${sp}\n`), true);
   }
   // The default loadout keeps the agent guide and adds the prompt after it; the allowlist argv keeps omitting the guide.
   assert.equal(guideOf(harnessArgv("t", { systemPrompt: sp }, loadout)).length, 2);
-  assert.deepEqual(guideOf(harnessArgv("t", { allowlist: "browse", systemPrompt: sp }, loadout)), [sp]);
+  assert.deepEqual(guideOf(harnessArgv("t", { allowlist: "browse", systemPrompt: sp }, loadout)), [`${sp}\n`]);
 });
 
 test("a systemPrompt cannot inject flags (one argv value), and an oversize or NUL prompt is refused", () => {
@@ -209,13 +210,28 @@ test("a systemPrompt cannot inject flags (one argv value), and an oversize or NU
     const argv = harnessArgv("task", { allowlist: "browse", systemPrompt: hostile }, loadout);
     assert.equal(argv.length, harnessArgv("task", { allowlist: "browse" }, loadout).length + 2);
     assert.equal(toolsOf(argv), "web_fetch");
-    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], hostile);
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], `${hostile}\n`);
     assert.deepEqual(argv.slice(-2), ["--", "task"]);
   }
   assert.throws(() => harnessArgv("t", { systemPrompt: "a\0b" }, loadout), /NUL/);
   assert.throws(() => harnessArgv("t", { systemPrompt: "x".repeat(SYSTEM_PROMPT_MAX_BYTES + 1) }, loadout), /at most/);
   assert.throws(() => harnessArgv("t", { systemPrompt: "é".repeat(SYSTEM_PROMPT_MAX_BYTES / 2 + 1) }, loadout), /at most/);
   assert.doesNotThrow(() => harnessArgv("t", { systemPrompt: "x".repeat(SYSTEM_PROMPT_MAX_BYTES) }, loadout));
+});
+
+test("a systemPrompt that is exactly an existing path reaches Pi as literal text, not a file to read", () => {
+  // Pi's check for an --append-system-prompt value (resource-loader.js resolvePromptInput): existsSync(value) reads it as a file.
+  const piReadsAsFile = (value: string): boolean => existsSync(value);
+  const dir = tmpDir("sp-path-");
+  const file = join(dir, "secret.txt");
+  writeFileSync(file, "file contents");
+  for (const path of [file, dir, "/etc/hostname"]) {
+    assert.equal(piReadsAsFile(path), true, "control: the bare path would be read by Pi");
+    const argv = harnessArgv("task", { allowlist: "browse", systemPrompt: path }, loadout);
+    const value = argv[argv.indexOf("--append-system-prompt") + 1] as string;
+    assert.equal(piReadsAsFile(value), false);
+    assert.equal(value.trimEnd(), path, "the prompt text is unchanged");
+  }
 });
 
 test("a code-built analyst/specialist template with extensions or non-relay egress is refused at spawn before any row exists; a valid one spawns", async () => {

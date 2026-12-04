@@ -29,7 +29,12 @@ export function harnessArgv(
   if (problem !== undefined) throw new Error(problem);
   const sep = argv.length - 2;
   if (argv[sep] !== "--") throw new Error("harnessArgv: expected the prompt separator before the task");
-  return [...argv.slice(0, sep), "--append-system-prompt", prompt, ...argv.slice(sep)];
+  return [...argv.slice(0, sep), "--append-system-prompt", literalPrompt(prompt), ...argv.slice(sep)];
+}
+
+// A value that cannot resolve to an existing path, so Pi keeps it as literal text. Idempotent for a prompt already ending in a newline.
+function literalPrompt(prompt: string): string {
+  return prompt.endsWith("\n") ? prompt : `${prompt}\n`;
 }
 
 function baseArgv(
