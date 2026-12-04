@@ -41,3 +41,10 @@ test("clipAgentTextBytes reports the removed code points and leaves text within 
   assert.equal(clipAgentTextBytes("日本語", 9), "日本語");
   assert.equal(clipAgentTextBytes("a\u202eb\u0000c", 3), "abc");
 });
+
+test("clipAgentTextBytes with a cap smaller than the marker returns an unmarked prefix within the cap", () => {
+  assert.equal(clipAgentTextBytes("abcdefghij", 5), "abcde");
+  assert.equal(clipAgentTextBytes("日本語日本語日本語", 5), "日");
+  assert.equal(clipAgentTextBytes("👍👍", 3), "");
+  assert.equal(clipAgentTextBytes("abc", 0), "");
+});
