@@ -461,6 +461,30 @@ export function clipAgentText(text: string, max: number): string {
   return clipText(text.replace(INVISIBLE_RE, ""), max);
 }
 
+// Like clipText, but the result (marker included) is at most `maxBytes` UTF-8 bytes, cut on a code-point boundary.
+export function clipTextBytes(text: string, maxBytes: number): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences
+  const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  if (Buffer.byteLength(clean) <= maxBytes) return clean;
+  const points = Array.from(clean);
+  const marker = (n: number) => `… [truncated ${n} chars]`;
+  // The removed count is at most points.length, so its marker is the longest this cut can need.
+  let budget = maxBytes - Buffer.byteLength(marker(points.length));
+  let kept = 0;
+  for (const ch of points) {
+    const size = Buffer.byteLength(ch);
+    if (size > budget) break;
+    budget -= size;
+    kept++;
+  }
+  return `${points.slice(0, kept).join("")}${marker(points.length - kept)}`;
+}
+
+// For agent-bound text with a byte cap: strips invisible characters, then clips by bytes.
+export function clipAgentTextBytes(text: string, maxBytes: number): string {
+  return clipTextBytes(text.replace(INVISIBLE_RE, ""), maxBytes);
+}
+
 // Handoff convention (pomtree result): a non-blank `summary` string, <= MAX_HANDOFF_BYTES (core config/image-facts.ts).
 export const HANDOFF_REQUIRED = 'A handoff is required: pass --summary "what you did, where the outputs are, anything the parent must know"';
 export const SIGNAL_HANDOFF_CHARS = 2048;
