@@ -326,15 +326,19 @@ const VALUE_FLAGS = new Set([
 
 function parseArgs(argv: string[]) {
   const flags = new Map<string, string | true>();
+  const seen: string[] = []; // flags as typed, in order, for the unknown-flag check
   const pos: string[] = [];
   let onlyPositional = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (onlyPositional) pos.push(a);
     else if (a === "--") onlyPositional = true;
-    else if (a === "-f") flags.set("follow", true);
-    else if (a.startsWith("--")) {
+    else if (a === "-f") {
+      flags.set("follow", true);
+      seen.push(a);
+    } else if (a.startsWith("--")) {
       const k = a.slice(2);
+      seen.push(a);
       if (VALUE_FLAGS.has(k)) {
         const v = argv[++i];
         if (v === undefined) throw new Usage(`--${k} needs a value`);
@@ -346,7 +350,95 @@ function parseArgs(argv: string[]) {
     const v = flags.get(k);
     return typeof v === "string" ? v : undefined;
   };
-  return { pos, flag, has: (k: string) => flags.has(k) };
+  return { pos, seen, flag, has: (k: string) => flags.has(k) };
+}
+
+// Flags every command accepts (the leading --help/--version are answered before parsing).
+const GLOBAL_FLAGS: readonly string[] = ["json", "no-color"];
+// Flags each command reads, keyed by `command` or `command subcommand` (a command with subcommands has
+// only subcommand entries). A flag outside its entry and GLOBAL_FLAGS is a usage error, so a typo such
+// as --budjet never runs the command with defaults the caller did not intend. flags.test.ts checks that
+// every dispatched command has an entry and that every flag a handler reads is listed.
+export const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  spawn: ["task", "name", "budget", "deadline", "wrapup", "disposition", "ttl", "key", "template", "model", "fork", "from-commit", "session"],
+  workflow: ["input", "budget", "deadline", "key"],
+  result: ["status", "summary", "summary-file", "save-uncommitted", "key"],
+  wait: ["timeout"],
+  reap: ["key"],
+  inbox: ["peek", "wait", "key"],
+  decide: ["grant", "why", "key"],
+  answer: ["key"],
+  pass: ["key"],
+  peers: [],
+  send: ["interrupt", "key"],
+  ps: ["state", "parent"],
+  tree: [],
+  spend: [],
+  "escalations ls": ["state", "agent"],
+  "escalations answer": ["key"],
+  ui: ["views", "of", "dir", "others", "left", "right", "all", "focused", "key"],
+  top: ["once", "interval"],
+  show: [],
+  logs: ["transcript", "limit", "raw", "from", "follow"],
+  trace: ["children", "raw", "short", "out"],
+  cancel: ["grace", "key"],
+  ask: ["options", "wait", "key"],
+  budget: [],
+  yield: ["until", "key"],
+  "await-user": ["key"],
+  abandon: ["reason", "key"],
+  kill: ["key"],
+  extend: ["deadline", "key"],
+  resume: ["force", "key"],
+  drain: ["deadline", "key"],
+  whoami: [],
+  "sched ls": [],
+  "sched add": ["tz", "missed", "overlap", "jitter", "agent", "budget", "deadline", "template", "model", "key"],
+  "sched rm": ["key"],
+  "sched pause": ["key"],
+  "sched resume": ["key"],
+  "state ls": ["owner", "prefix", "after", "limit"],
+  "state show": [],
+  "state put": ["file", "expect-rev", "key"],
+  "state export": ["prefix", "out"],
+  "state import": ["key"],
+  "state rm": ["prefix", "older-than", "expect-rev", "yes", "key"],
+  "template ls": [],
+  "template show": [],
+  "ext list": [],
+  "ext call": ["input", "key"],
+  "ext search": ["query", "key"],
+  "ext fetch": ["key"],
+  models: [],
+  doctor: [],
+  "report publish": ["name", "media-type", "key"],
+  "report list": [],
+  "report show": ["out"],
+  "report rm": ["key"],
+  push: ["branch", "force", "key"],
+  merge: ["into", "key"],
+  "capture request": ["wait", "render", "max-age", "purpose", "key"],
+  "capture wait": ["wait"],
+  "capture show": [],
+  "capture ls": ["limit"],
+  pull: ["from"],
+};
+
+// The first flag in `seen` (as typed) that the command does not accept, or null. Commands without an entry
+// (unknown command or subcommand) are left to their own usage error.
+export function unknownFlag(
+  cmd: string | undefined,
+  sub: string | undefined,
+  seen: readonly string[],
+): { flag: string; command: string; accepted: string[] } | null {
+  if (cmd === undefined) return null;
+  const command = sub !== undefined && `${cmd} ${sub}` in COMMAND_FLAGS ? `${cmd} ${sub}` : cmd;
+  const own = COMMAND_FLAGS[command];
+  if (own === undefined) return null;
+  const accepted = [...own, ...GLOBAL_FLAGS];
+  const name = (f: string) => (f === "-f" ? "follow" : f.slice(2));
+  const bad = seen.find((f) => !accepted.includes(name(f)));
+  return bad === undefined ? null : { flag: bad, command, accepted: accepted.map((k) => (k === "follow" ? "-f/--follow" : `--${k}`)) };
 }
 
 // `--help`/`-h`/`--version`/`-V` are answered without config, but only when they appear among the
@@ -535,10 +627,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.out(io.version);
       return EXIT.ok;
     }
-    const { pos, flag, has } = parseArgs(argv);
+    const { pos, seen, flag, has } = parseArgs(argv);
     json = has("json");
     const [cmd, ...rest] = pos;
     cmdWord = cmd;
+    const unknown = unknownFlag(cmd, rest[0], seen);
+    if (unknown) throw new Usage(`unknown flag ${unknown.flag} for \`${unknown.command}\`; it accepts ${unknown.accepted.join(" ")}`);
     const color = colorEnabled({ isTTY: io.isTTY, noColorFlag: has("no-color"), env: io.env });
     // Best-effort totals footer: never fails the command it decorates.
     const footer = async (): Promise<string> => {

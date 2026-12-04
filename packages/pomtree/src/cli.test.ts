@@ -1256,7 +1256,7 @@ test("--help after the command word is not a help request", async () => {
   assert.equal(await run(["send", "p2", "--help"], h.io), EXIT.usage);
   assert.equal(h.calls.length, 0);
   assert.ok(!h.out.some((s) => s.startsWith("usage: pomtree")));
-  assert.match(h.err[0]!, /send needs a message body/);
+  assert.match(h.err[0]!, /unknown flag --help for `send`/);
 });
 
 test("-- terminates flag parsing so a body may start with dashes", async () => {
