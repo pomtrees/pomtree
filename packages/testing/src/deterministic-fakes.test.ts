@@ -249,6 +249,54 @@ test("FakeDeterministicOps: findChild returns the scripted record or null; escal
   assert.equal(ops.escalationPasses.length, 1);
 });
 
+test("FakeDeterministicOps: findChild after spawn returns the spawned child's record (hello-world idiom)", async () => {
+  const ops = new FakeDeterministicOps(0, 0, "parent-1");
+  const id = await ops.spawn({ name: "hello", task: "say hello", idempotencyKey: "hello-1", budgetMicros: 7 });
+  const rec = await ops.findChild("hello-1");
+  assert.ok(rec, "a spawned child is found by its spawn key");
+  assert.equal(rec.id, id);
+  assert.equal(rec.parent, "parent-1");
+  assert.equal(rec.name, "hello");
+  assert.equal(rec.task, "say hello");
+  assert.equal(rec.state, "running");
+  assert.equal(rec.exit, null);
+  assert.equal(rec.executor, "container");
+  assert.equal(rec.budgetMicros, 7);
+  const det = await ops.spawn({ name: "d", task: "t", idempotencyKey: "d-1", executor: "deterministic", spec: { driver: "fetch", input: { n: 1 } } });
+  const drec = await ops.findChild("d-1");
+  assert.equal(drec?.id, det);
+  assert.equal(drec?.executor, "deterministic");
+  assert.deepEqual(drec?.spec, { driver: "fetch", input: { n: 1 } });
+});
+
+test("FakeDeterministicOps: findChild follows exitChild and reap, and returns a copy", async () => {
+  const ops = new FakeDeterministicOps();
+  const id = await ops.spawn({ name: "n", task: "t", idempotencyKey: "k" });
+  ops.exitChild(id, { exit: "failed", exitCause: "oom_killed", result: { why: "x" } });
+  const exited = await ops.findChild("k");
+  assert.equal(exited?.state, "exited");
+  assert.equal(exited?.exit, "failed");
+  assert.equal(exited?.exitCause, "oom_killed");
+  assert.deepEqual(exited?.result, { why: "x" });
+  await ops.reap(id, "r");
+  const reaped = await ops.findChild("k");
+  assert.equal(reaped?.state, "reaped");
+  assert.equal(reaped?.exit, "failed");
+  reaped!.state = "running";
+  assert.equal((await ops.findChild("k"))?.state, "reaped", "mutating a returned record does not change the fake");
+});
+
+test("FakeDeterministicOps: scriptChild beats the derived record, including null; unknown keys stay null", async () => {
+  const ops = new FakeDeterministicOps();
+  await ops.spawn({ name: "n", task: "t", idempotencyKey: "k" });
+  const rec = { id: "scripted", state: "yielded" } as unknown as AgentRecord;
+  ops.scriptChild("k", rec);
+  assert.deepEqual(await ops.findChild("k"), rec);
+  ops.scriptChild("k", null);
+  assert.equal(await ops.findChild("k"), null, "scripted null simulates a child that was not persisted");
+  assert.equal(await ops.findChild("never-spawned"), null);
+});
+
 test("FakeDeterministicOps: openApproval is keyed and getApproval reads it back; a fenced run gets no approval", async () => {
   const ops = new FakeDeterministicOps(0, 4);
   const a = await ops.openApproval("egress" as ApprovalKind, "example.com", "o-1");

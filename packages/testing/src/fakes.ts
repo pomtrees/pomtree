@@ -573,7 +573,8 @@ export class FakeDeterministicOps implements DeterministicOps {
   readonly reaped: AgentId[] = [];
   readonly results: Handoff[] = [];
   private kids = new Map<AgentId, { request: ExecutorSpawnRequest; exited: ExitOutcome | null; reaped: boolean }>();
-  // Scripted by the test: what findChild returns for a spawn key (the host would return the record it persisted), or null.
+  // Scripted by the test: what findChild returns for a spawn key, or null for "not persisted". A scripted entry (even null) wins
+  // over the record findChild derives from this run's own spawns; a key neither scripted nor spawned resolves to null.
   private foundChildren = new Map<string, AgentRecord | null>();
   readonly suspensions: { state: JsonValue; wait: WaitCondition; key: string }[] = [];
   readonly escalationAnswers: { id: EscalationId; answer: string; key: string }[] = [];
@@ -690,13 +691,55 @@ export class FakeDeterministicOps implements DeterministicOps {
       return null;
     });
   }
-  // Test control: what findChild returns for this spawn key. Unscripted keys resolve to null (no persisted child).
+  // Test control: what findChild returns for this spawn key, overriding the record derived from spawn/exitChild/reap (null simulates
+  // a child the host never persisted). Unscripted keys resolve to the derived record, or null when this run never spawned the key.
   scriptChild(spawnKey: string, record: AgentRecord | null): void {
     this.foundChildren.set(spawnKey, structuredClone(record));
   }
   async findChild(spawnKey: string): Promise<AgentRecord | null> {
     this.admit("findChild", undefined, spawnKey);
-    return structuredClone(this.foundChildren.get(spawnKey) ?? null);
+    if (this.foundChildren.has(spawnKey)) return structuredClone(this.foundChildren.get(spawnKey) ?? null);
+    for (const [id, k] of this.kids) if (k.request.idempotencyKey === spawnKey) return this.childRecord(id, k);
+    return null;
+  }
+  // The record the host's findChild would show for one of this run's children: running after spawn, "exited" with the outcome once
+  // exitChild has run, "reaped" after reap. Only the fields a fake can know are filled (no clock, so createdAt and updatedAt are 0).
+  private childRecord(id: AgentId, k: { request: ExecutorSpawnRequest; exited: ExitOutcome | null; reaped: boolean }): AgentRecord {
+    const r = k.request;
+    const o = k.exited;
+    const common = {
+      id,
+      parent: this.agent,
+      name: r.name,
+      task: r.task,
+      state: k.reaped ? ("reaped" as const) : o ? ("exited" as const) : ("running" as const),
+      exit: o ? o.exit : null,
+      ...(o?.exitCause ? { exitCause: o.exitCause } : {}),
+      result: o ? o.result : null,
+      host: "h",
+      generation: 0,
+      sandbox: null,
+      sandboxBackend: null,
+      budgetMicros: r.budgetMicros ?? 0,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const rec: AgentRecord =
+      r.executor === "deterministic"
+        ? { ...common, executor: "deterministic", spec: r.spec }
+        : {
+            ...common,
+            executor: "container",
+            spec: {
+              image: "fake",
+              envManifestHash: null,
+              extensions: [],
+              systemPrompt: null,
+              egress: { kind: "none" },
+              ...(r.template ? { template: r.template } : {}),
+            },
+          };
+    return structuredClone(rec);
   }
   // Always rejects with a FakeSuspension (the host parks the run). A replay of the same key rejects with the same suspension, no second record.
   async suspend(state: JsonValue, wait: WaitCondition, key: string): Promise<never> {
