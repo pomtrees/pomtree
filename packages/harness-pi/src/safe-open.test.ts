@@ -219,10 +219,9 @@ test("piArgv passes --no-approve on every launch (trust.json is agent-writable),
   }
 });
 
-// Written for Linux, where opening a running executable for writing fails with ETXTBSY. Reported to fail on macOS (cause unconfirmed:
-// a different error code, or the copied system binary not running), so it is skipped there with a printed reason until reproduced on a Mac.
+// Linux refuses to open a running executable for writing (ETXTBSY); macOS allows it, so the scenario cannot be produced there (#665).
 const etxtbsySkip: string | false =
-  process.platform === "darwin" ? "ETXTBSY from writing a running copy of /bin/sh is Linux behavior; unconfirmed on macOS (#665)" : false;
+  process.platform === "darwin" ? "macOS allows writing to a running binary, so ETXTBSY cannot be produced there (#665)" : false;
 
 test("safeWriteFile preserves a non-ENXIO open error instead of refusing it as a FIFO", { skip: etxtbsySkip }, () =>
   withDir(async (dir) => {
@@ -255,5 +254,28 @@ test("safeWriteFile preserves a non-ENXIO open error instead of refusing it as a
       child.kill("SIGKILL");
       if (child.exitCode === null && child.signalCode === null) await new Promise<void>((resolve) => child.once("exit", () => resolve()));
     }
+  }),
+);
+
+// Root bypasses file permissions, so the open would succeed and the scenario cannot be produced.
+const eaccesSkip: string | false = process.getuid?.() === 0 ? "running as root: file permissions are not enforced, so EACCES cannot be produced" : false;
+
+test("safeWriteFile preserves an EACCES open error instead of refusing it as a FIFO", { skip: eaccesSkip }, () =>
+  withDir(async (dir) => {
+    const locked = join(dir, "locked");
+    writeFileSync(locked, "original");
+    chmodSync(locked, 0o444);
+
+    let thrown: unknown;
+    try {
+      await safeWriteFile(locked, new Uint8Array([1, 2, 3]));
+    } catch (e) {
+      thrown = e;
+    }
+
+    assert.ok(thrown instanceof Error, "expected safeWriteFile to reject");
+    assert.equal(thrown instanceof SafeOpenError, false);
+    assert.equal((thrown as { code?: string }).code, "EACCES");
+    assert.equal(readFileSync(locked, "utf8"), "original");
   }),
 );
