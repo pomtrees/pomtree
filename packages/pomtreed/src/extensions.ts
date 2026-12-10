@@ -382,6 +382,7 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
 
   private async loadOne(root: string, sub: string, dirName: string): Promise<Loaded> {
     const placeholder = (error: string): Loaded => this.placeholder(root, sub, dirName, error);
+    // TODO(ext-manifest-source): the exported `Extension.manifest` is never read or compared for a file-loaded extension. Current behavior: manifest.json alone is authoritative.
     let manifest: ExtensionManifest;
     try {
       manifest = parseManifest(readFileSync(join(sub, "manifest.json"), "utf8"));
@@ -410,6 +411,7 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
       if (!isInside(sub, entryAbs)) throw new Error(`extension ${manifest.name}: entry escapes extension dir: ${JSON.stringify(manifest.entry)}`);
       const entryReal = realpathSync(entryAbs);
       if (!isInside(sub, entryReal)) throw new Error(`extension ${manifest.name}: entry escapes extension dir via symlink: ${JSON.stringify(manifest.entry)}`);
+      // TODO(ext-runtime-imports): resolution follows the entry's own location. Current behavior: a runtime import of @pomtree/core fails unless a node_modules ancestor provides it, so only type-only imports are reliable out of tree.
       const mod = await import(pathToFileURL(entryReal).href);
       const ext = (mod as { default?: unknown }).default ?? mod;
       if (typeof ext !== "object" || ext === null) throw new Error(`extension ${manifest.name}: entry must export an object`);
