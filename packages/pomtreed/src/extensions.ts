@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
   AgentId,
@@ -338,14 +338,31 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
       .filter((e) => e.isDirectory())
       .map((e) => e.name)
       .sort();
+    const first = this.loaded.length;
     for (const name of names) {
       this.loaded.push(await this.loadOne(root, realpathSync(join(root, name)), name));
     }
+    // A manifest.json at the root means extensions.dir points at one extension, not at the parent of extension directories.
+    // The subdirectories above still load; the root is reported as a failed entry so the misconfiguration is not silent.
+    if (existsSync(join(root, "manifest.json"))) {
+      const taken = new Set(this.loaded.slice(first).flatMap((l) => [l.name, basename(l.dir)]));
+      const base = basename(root);
+      const error = `${root} contains manifest.json: extensions.dir is the parent of extension directories; move this extension into a subdirectory or set extensions.dir to its parent`;
+      const bad = this.placeholder(root, root, taken.has(base) ? `${base} (extensions.dir)` : base, error);
+      this.log(`extension ${bad.name} failed to load: ${error}`);
+      this.loaded.push(bad);
+    }
+    const fromDir = this.loaded.slice(first);
+    const ok = fromDir.filter((l) => l.status !== "failed").map((l) => l.name);
+    const failed = fromDir.filter((l) => l.status === "failed").map((l) => l.name);
+    this.log(
+      `extensions: ${ok.length} loaded from ${root}${ok.length > 0 ? ` (${ok.join(", ")})` : ""}${failed.length > 0 ? `; ${failed.length} failed (${failed.join(", ")})` : ""}`,
+    );
     return this.loaded.map((l) => ({ manifest: l.manifest, status: l.status, ...(l.error !== undefined && { error: l.error }) }));
   }
 
-  private async loadOne(root: string, sub: string, dirName: string): Promise<Loaded> {
-    const placeholder = (error: string): Loaded => ({
+  private placeholder(root: string, sub: string, dirName: string, error: string): Loaded {
+    return {
       name: dirName,
       dir: sub,
       rootDir: root,
@@ -360,7 +377,11 @@ export class ExtensionRegistryImpl implements ExtensionRegistry {
       spawnHooks: new Set(),
       spawnSpecs: [],
       workflows: [],
-    });
+    };
+  }
+
+  private async loadOne(root: string, sub: string, dirName: string): Promise<Loaded> {
+    const placeholder = (error: string): Loaded => this.placeholder(root, sub, dirName, error);
     let manifest: ExtensionManifest;
     try {
       manifest = parseManifest(readFileSync(join(sub, "manifest.json"), "utf8"));

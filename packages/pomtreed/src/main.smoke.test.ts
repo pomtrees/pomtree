@@ -231,6 +231,27 @@ test("pomtreed boots offline, tightens the state dir, answers /readyz, warns on 
   }
 });
 
+test("pomtreed boot logs the extension registry's load summary and a failed entry to stderr", async () => {
+  const root = mkdtempSync(join(tmpdir(), "pomtreed-smoke-"));
+  try {
+    const extDir = join(root, "ext");
+    mkdirSync(join(extDir, "hello"), { recursive: true });
+    writeFileSync(join(extDir, "manifest.json"), "{}"); // a manifest at the root of extensions.dir is a failed entry
+    const b = boot({ POMTREED_EXTENSIONS_DIR: extDir }, root, await freePort());
+    try {
+      await until(async () => (/pomtreed listening on/.test(b.log()) ? true : undefined));
+      assert.match(b.log(), /^\S+ pomtreed: extensions: \d+ loaded from \S+ext/m);
+      assert.match(b.log(), /pomtreed: extension \S+ failed to load/);
+      b.child.kill("SIGTERM");
+      assert.equal(await b.exited, 0, b.log());
+    } finally {
+      b.child.kill("SIGKILL");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // A signal while booting: the stub docker hangs the egress-image check (after the lock, stores and state are open, before any listener) and
 // touches a marker file, so the signal lands at a known point mid-boot instead of racing a boot that takes ~200 ms.
 for (const sig of ["SIGTERM", "SIGINT"] as const) {

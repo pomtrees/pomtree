@@ -729,6 +729,7 @@ const extensions = createExtensionRegistry({
   redact: (p) => daemon.redact(p),
   workflows,
   config: loaded.extensionConfig,
+  log: (line) => console.error(stamp(`pomtreed: ${line}`)),
 });
 const modelCatalog = piModelCatalog({ provider: proxyProvider });
 daemon = new Daemon({

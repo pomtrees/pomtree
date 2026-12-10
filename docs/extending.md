@@ -42,7 +42,7 @@ An adapter has chat rank only. It cannot claim operator rank, which is a propert
 
 ### 2.2 Worked path: adding a non-panel extension or workflow
 
-1. Create `<extensions.dir>/<name>/manifest.json` with `apiVersion: 2`, `name`, `entry`, `capabilities` and `deps` (use `{}` and `[]` to declare nothing), plus optional `params` and `credentials`. Copy `examples/hn-digest/manifest.json` as a model.
+1. Create `<extensions.dir>/<name>/manifest.json` with `apiVersion: 2`, `name`, `entry`, `capabilities` and `deps` (use `{}` and `[]` to declare nothing), plus optional `params` and `credentials`. Copy `examples/hn-digest/manifest.json` as a model. `extensions.dir` is the parent of extension directories, never an extension itself: if it contains a `manifest.json`, `pomtreed` still loads its subdirectories but logs a failed entry naming the fix, and it logs one `extensions: N loaded from <dir>` line at every boot.
 2. Export an `Extension` as the default from the entry module. Register in `init(host)`; registration after `init` settles throws.
 3. Declare only what you register: `routes` for `host.route` and `host.stream`, `verbs`, `journalKinds`, `hooks.journal`, `hooks.spawn`. Workflows need no flag. A mutating route (POST, PUT or DELETE) is reached only with an idempotency key, the body field `idempotencyKey` or `?key=` on a bodyless or raw-body call; pomtreed refuses a call without one with a 400 before your handler runs (`extensionKeyMissing` in `packages/pomtreed/src/error-codes.ts`), so read the key and dedupe on it.
 4. For a workflow, add `workflow.reviewedExtensions` and `workflow.templates` entries, create the templates it may spawn, then launch with `pomtree workflow launch <ext>/<name> --input JSON`.

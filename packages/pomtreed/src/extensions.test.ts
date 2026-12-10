@@ -2,9 +2,9 @@ import { EXTENSION_ACTIONS, EXTENSION_API_VERSION, isExtensionAction } from "@po
 import type { ExtensionCapabilities, ExtensionDepName, ExtensionDeps, ExtensionHost, ExtensionManifest } from "@pomtree/core";
 import { tmpDir } from "@pomtree/testing";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { issueToken, verifyToken } from "./auth.ts";
 import { listen } from "./server.ts";
@@ -814,4 +814,92 @@ test("the loader refuses a file extension whose provides names an unsupported ki
   assert.equal(by("good")?.status, "ok");
   assert.equal(by("chan")?.status, "failed");
   assert.match(by("chan")?.error ?? "", /^extension chan: provides kind "channel" is not supported by this host \(supported: sandbox\)/);
+});
+
+function loggingRegistry() {
+  const t = setup(async () => {});
+  const logs: string[] = [];
+  const registry = createExtensionRegistry({
+    hostId: "h1",
+    now: Date.now,
+    registry: t.fakes.registry,
+    journal: t.fakes.journal,
+    mailbox: t.fakes.mailbox,
+    root: () => t.daemon.root(),
+    log: (line) => logs.push(line),
+  });
+  return { registry, logs };
+}
+
+const helloEntry = "export default { init() {} };";
+
+test("load logs one summary line: zero loaded for an empty dir, names for ok and failed", async () => {
+  const { registry, logs } = loggingRegistry();
+  const empty = tmpDir("pomtreed-ext-summary-empty-");
+  await registry.load(empty);
+  assert.deepEqual(logs, [`extensions: 0 loaded from ${realpathSync(empty)}`]);
+
+  const dir = tmpDir("pomtreed-ext-summary-");
+  writeExt(dir, "hello", { name: "hello", entry: "entry.mjs", capabilities: {}, deps: [] }, helloEntry);
+  writeExt(dir, "my-ext", { name: "my-ext", entry: "entry.mjs", capabilities: {}, deps: [] }, helloEntry);
+  logs.length = 0;
+  await registry.load(dir);
+  assert.deepEqual(logs, [`extensions: 2 loaded from ${realpathSync(dir)} (hello, my-ext)`]);
+
+  writeExt(dir, "broken", { name: "broken", entry: "entry.mjs", capabilities: {}, deps: [] }, "throw new Error('x');");
+  logs.length = 0;
+  await registry.load(dir);
+  assert.equal(logs.at(-1), `extensions: 2 loaded from ${realpathSync(dir)} (hello, my-ext); 1 failed (broken)`);
+});
+
+test("a manifest.json at the extensions dir root fails loudly with cause and action, and subdirectories still load", async () => {
+  const { registry, logs } = loggingRegistry();
+  const dir = tmpDir("pomtreed-ext-rootmanifest-");
+  const root = realpathSync(dir);
+  writeFileSync(
+    join(dir, "manifest.json"),
+    JSON.stringify({ apiVersion: EXTENSION_API_VERSION, name: "hello", entry: "entry.mjs", capabilities: {}, deps: [] }),
+  );
+  writeFileSync(join(dir, "entry.mjs"), helloEntry);
+  writeExt(dir, "example", { name: "example", entry: "entry.mjs", capabilities: {}, deps: [] }, helloEntry);
+  const loaded = await registry.load(dir);
+  const bad = loaded.find((l) => l.status === "failed");
+  assert.equal(bad?.manifest.name, basename(root));
+  assert.equal(
+    bad?.error,
+    `${root} contains manifest.json: extensions.dir is the parent of extension directories; move this extension into a subdirectory or set extensions.dir to its parent`,
+  );
+  assert.equal(loaded.find((l) => l.manifest.name === "example")?.status, "ok");
+  assert.deepEqual(registry.names(), ["example"]);
+  assert.ok(logs.some((l) => l === `extension ${basename(root)} failed to load: ${bad?.error}`));
+  assert.equal(logs.at(-1), `extensions: 1 loaded from ${root} (example); 1 failed (${basename(root)})`);
+});
+
+test("a root manifest.json whose directory name matches a subdirectory keeps both entries distinct", async () => {
+  const { registry } = loggingRegistry();
+  const parent = tmpDir("pomtreed-ext-rootcollide-");
+  const dir = join(parent, "hello");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "manifest.json"), "{}");
+  writeExt(dir, "hello", { name: "hello", entry: "entry.mjs", capabilities: {}, deps: [] }, helloEntry);
+  const loaded = await registry.load(dir);
+  assert.deepEqual(registry.names(), ["hello"]);
+  assert.deepEqual(
+    loaded.map((l) => [l.manifest.name, l.status]),
+    [
+      ["hello", "ok"],
+      ["hello (extensions.dir)", "failed"],
+    ],
+  );
+});
+
+test("a dir without a root manifest.json reports no root failure", async () => {
+  const { registry } = loggingRegistry();
+  const dir = tmpDir("pomtreed-ext-noroot-");
+  writeExt(dir, "hello", { name: "hello", entry: "entry.mjs", capabilities: {}, deps: [] }, helloEntry);
+  const loaded = await registry.load(dir);
+  assert.deepEqual(
+    loaded.map((l) => l.status),
+    ["ok"],
+  );
 });
