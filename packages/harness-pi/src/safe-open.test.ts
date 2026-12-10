@@ -219,9 +219,13 @@ test("piArgv passes --no-approve on every launch (trust.json is agent-writable),
   }
 });
 
-// Linux refuses to open a running executable for writing (ETXTBSY); macOS allows it, so the scenario cannot be produced there (#665).
+// Linux refuses to open a running executable for writing (ETXTBSY). Observed on macOS 27 (arm64) for #665: the copied /bin/sh is
+// SIGKILLed at launch (a system binary run from another path), and a copy that does keep running (a self-compiled binary) still opens
+// O_WRONLY without error, so the scenario cannot be produced there. The EACCES test below covers the same path portably.
 const etxtbsySkip: string | false =
-  process.platform === "darwin" ? "macOS allows writing to a running binary, so ETXTBSY cannot be produced there (#665)" : false;
+  process.platform === "darwin"
+    ? "macOS kills a copied /bin/sh at launch and allows writing to a running binary, so ETXTBSY cannot be produced there (#665)"
+    : false;
 
 test("safeWriteFile preserves a non-ENXIO open error instead of refusing it as a FIFO", { skip: etxtbsySkip }, () =>
   withDir(async (dir) => {
