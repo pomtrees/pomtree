@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { SandboxQuotaError, SandboxUnavailableError } from "@pomtree/core";
 import { createRequest, type KitResponse } from "@pomtree/sandbox-kit";
 import { assertAllRequestsCarry, identityCollector, loadFixture, ProviderStub, scaled } from "@pomtree/testing";
-import { E2B_LIST_PAGE_SIZE, E2BApi, E2BApiError, E2BListTruncatedError } from "./api.ts";
+import { E2BApi, E2BApiError } from "./api.ts";
 import { E2BSandbox } from "./sandbox.ts";
 import { API_KEY_PLACEHOLDER } from "./stub-world.ts";
 
@@ -171,25 +171,72 @@ const item = (n: number, state = "running") => ({
   metadata: { "pomtree.sandbox": `p${n}`, "pomtree.agent": "a", "pomtree.backend": "e2b", store_id: "s" },
 });
 
-test("a full list page fails closed as possibly truncated, and a non-array answer is refused, each with an action", async () => {
-  const full = new E2BApi({
+// Script the list endpoint page by page, retaining the real request facade.
+function listPages(pages: { body: unknown; token?: string; status?: number }[]) {
+  const calls: URL[] = [];
+  const api = new E2BApi({
     baseUrl: "https://api.e2b.test",
-    request: answering({ "/v2/sandboxes": Array.from({ length: E2B_LIST_PAGE_SIZE }, (_, i) => item(i)) }),
+    request: createRequest({
+      userAgent: UA,
+      transport: async (url): Promise<KitResponse> => {
+        const page = pages[calls.length];
+        calls.push(new URL(url));
+        assert.ok(page, "unexpected list request");
+        return { status: page.status ?? 200, headers: page.token ? { "x-next-token": page.token } : {}, body: Buffer.from(JSON.stringify(page.body)) };
+      },
+    }),
     apiKey: async () => "k",
-    retry: noWait,
+    retry: { maxAttempts: 1 },
   });
-  await assert.rejects(
-    () => full.list({ a: "b" }),
-    (e: unknown) => e instanceof E2BListTruncatedError && /may be truncated.*kill sandboxes/.test(e.message),
+  return { calls, api };
+}
+
+test("list follows the response cursor even on a short page and preserves the selector on every request", async () => {
+  const token = "opaque+/=?&";
+  const { api, calls } = listPages([{ body: [item(1)], token }, { body: [item(2)] }]);
+  assert.deepEqual(await api.list({ host: "a & b" }), [item(1), item(2)]);
+  assert.deepEqual(
+    calls.map((url) => url.searchParams.get("nextToken")),
+    [null, token],
   );
-  const sandbox = new E2BSandbox({ api: full, template: "base", timeoutS: 60 });
-  await assert.rejects(() => sandbox.list({ host: "h", storeId: "s", epoch: 1 }), SandboxUnavailableError);
-  const short = new E2BApi({
-    baseUrl: "https://api.e2b.test",
-    request: answering({ "/v2/sandboxes": Array.from({ length: E2B_LIST_PAGE_SIZE - 1 }, (_, i) => item(i)) }),
-    apiKey: async () => "k",
-  });
-  assert.equal((await short.list({ a: "b" })).length, E2B_LIST_PAGE_SIZE - 1);
+  for (const url of calls) {
+    assert.equal(url.pathname, "/v2/sandboxes");
+    assert.equal(url.searchParams.get("metadata"), "host=a%20%26%20b");
+  }
+});
+
+test("a full terminal page without a cursor is complete", async () => {
+  const page = Array.from({ length: 100 }, (_, i) => item(i));
+  const { api, calls } = listPages([{ body: page }]);
+  assert.deepEqual(await api.list({}), page);
+  assert.equal(calls.length, 1);
+});
+
+test("a cursor cycle fails closed rather than returning or repeatedly requesting the earlier pages", async () => {
+  const { api, calls } = listPages([
+    { body: [item(1)], token: "a" },
+    { body: [item(2)], token: "b" },
+    { body: [], token: "a" },
+  ]);
+  await assert.rejects(
+    () => api.list({}),
+    (e: unknown) => e instanceof SandboxUnavailableError && /repeated.*retry/.test(e.message),
+  );
+  assert.equal(calls.length, 3);
+});
+
+test("a failed later page rejects the entire listing", async () => {
+  const { api } = listPages([
+    { body: [item(1)], token: "next" },
+    { status: 503, body: {} },
+  ]);
+  await assert.rejects(
+    () => api.list({}),
+    (e: unknown) => e instanceof E2BApiError && e.status === 503,
+  );
+});
+
+test("a non-array list answer is refused", async () => {
   const paged = new E2BApi({
     baseUrl: "https://api.e2b.test",
     request: answering({ "/v2/sandboxes": { sandboxes: [], nextToken: "t" } }),
