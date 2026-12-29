@@ -58,6 +58,8 @@ node packages/pomtreed/src/main.ts preflight --repo <repo> --state <dir> --image
 
 Install [Docker Engine](https://docs.docker.com/engine/install/) on Linux or Docker Desktop on macOS. The `docker` CLI must be on `PATH`, and the buildx plugin is required because the agent image build uses it. Install Docker before adding a user to the `docker` group: installing Docker Engine creates that group. If preflight finds Podman, it names the setting that selects it instead of Docker.
 
+To use Podman, install it from [podman.io](https://podman.io/docs/installation), follow the Podman paragraphs of the next two steps in place of their Docker instructions, and set the sandbox backend to `podman`. Docker stays the default and `pomtreed init` does not ask about the backend, so add the setting yourself to the answers file of [step 13](#13-answer-the-setup-questions) ([docs/configuration.md](docs/configuration.md#sandbox) has its name). Preflight checks only Docker, so ignore its Docker and image errors. [docs/sandbox-backends.md](docs/sandbox-backends.md#15-current-limits) has the version requirements, [docs/validation.md](docs/validation.md#results) the recorded Podman runs with their failures (all on Linux, none on macOS), and [issue 737](https://github.com/pomtrees/pomtree/issues/737) the known gaps.
+
 ```sh
 docker buildx version   # checks the buildx plugin
 docker version   # checks the CLI and, once started, the daemon
@@ -66,6 +68,8 @@ docker version   # checks the CLI and, once started, the daemon
 ## 7. Start the Docker daemon
 
 The Docker daemon must be reachable by the user who runs pomtreed. On macOS, start Docker Desktop. On Linux, start the service; adding your user to the `docker` group avoids sudo but is root-equivalent on that machine, so decide that deliberately. A new group membership applies only after you log out and back in (or run `newgrp docker` in the current shell).
+
+With Podman, start its socket as the user who runs pomtreed, without sudo: `systemctl --user start podman.socket` on Linux, or `podman machine init` (once; it downloads a virtual machine image) and `podman machine start` on macOS. Then check that `podman info --format json` shows `rootless` as `true` and `rootlessNetworkCmd` as `pasta`; with anything else the daemon refuses agents that need network access.
 
 ```sh
 sudo systemctl start docker   # run this yourself as root; Linux
@@ -76,6 +80,8 @@ docker info   # succeeds only when the daemon is reachable
 ## 8. Build the agent image
 
 One image (default tag `pomtree/agent:dev`) runs both the agent and its egress proxy sidecar, and it must be built from this checkout (pinned Pi release, checksum-verified; buildx and network). Preflight blocks when the image is missing or lacks the egress proxy, and warns when its revision label is absent or differs from the checkout. `scripts/pomtree-up` is less strict: it counts a label as current when it is HEAD or an ancestor of HEAD with no change to the image sources since, so a docs-only commit does not trigger a rebuild, and it warns (or rebuilds) only for a label that fails that test, or warns for a missing label. Rebuild with the first command below for a stack started by `scripts/pomtree-up` (the development launcher, described in docs/operating.md under "Try it locally"), or the second otherwise. After a rebuild, restart the daemon. If the egress proxy image decision is pre-set in your shell, unset it (the last command below), or update it to the new image id by re-running `pomtreed init`. If you build under another tag, say so in the interview.
+
+With Podman, build with `AGENT_IMAGE_ENGINE=podman AGENT_IMAGE_TAG=pomtree/agent:dev pnpm --filter @pomtree/agent-image build:image` instead (network, no buildx). Each engine has its own image store, so Podman does not see an image built with Docker. The recorded Podman runs used the slim demo image, so this full build has no recorded run yet.
 
 ```sh
 scripts/pomtree-up <repo> --rebuild   # needs network; ask before running; for a pomtree-up stack
@@ -130,7 +136,7 @@ node packages/pomtreed/src/main.ts init --answers <answers.json> --repo <repo> [
 
 ## 14. Start the daemon
 
-Load the rendered environment file into your shell, check what the daemon resolved, then start it from the target repository's directory. Run `config show` first: it names anything missing before the daemon refuses to start. With the systemd service output, copying the rendered unit into place and enabling it need root; show those commands to the user.
+Load the rendered environment file into your shell, check what the daemon resolved, then start it from the target repository's directory. Run `config show` first: it names anything missing before the daemon refuses to start. With the systemd service output, copying the rendered unit into place and enabling it need root; show those commands to the user. That unit requires the Docker service and the `docker` group, so with Podman do not use it: run the daemon in the foreground, as the user who started the Podman socket.
 
 ```sh
 set -a; . <out>/pomtreed.env; set +a   # <out> is the directory init wrote to
