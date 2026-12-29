@@ -56,7 +56,7 @@ node packages/pomtreed/src/main.ts preflight --repo <repo> --state <dir> --image
 
 ## 6. Install Docker
 
-Install [Docker Engine](https://docs.docker.com/engine/install/) on Linux or Docker Desktop on macOS. The `docker` CLI must be on `PATH`, and the buildx plugin is required because the agent image build uses it. Install Docker before adding a user to the `docker` group: installing Docker Engine creates that group. If preflight finds Podman instead, it reports it as not validated.
+Install [Docker Engine](https://docs.docker.com/engine/install/) on Linux or Docker Desktop on macOS. The `docker` CLI must be on `PATH`, and the buildx plugin is required because the agent image build uses it. Install Docker before adding a user to the `docker` group: installing Docker Engine creates that group. If preflight finds Podman, it names the setting that selects it instead of Docker.
 
 ```sh
 docker buildx version   # checks the buildx plugin

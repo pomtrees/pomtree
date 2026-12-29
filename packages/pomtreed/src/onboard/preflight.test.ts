@@ -153,16 +153,31 @@ test("docker daemon down: error start-docker; buildx missing: error install-dock
   assert.equal(get((await findingsFor(s)).findings, "docker.buildx").step, "install-docker");
 });
 
-test("podman found is info with 'not validated' and carries no step; absent podman yields no finding", async () => {
+test("podman found is info naming the setting and the boot check's requirements, with no step; absent podman yields no finding", async () => {
   const withPodman = (await findingsFor({ ...healthy(), "podman --version": ok("podman version 4.9\n") })).findings;
   const p = get(withPodman, "podman.runtime");
   assert.equal(p.severity, "info");
-  assert.ok(p.message.includes("not validated"));
+  assert.doesNotMatch(p.message, /not validated/);
+  assert.match(p.message, /set sandbox\.backend to podman/);
+  assert.match(p.message, /rootless Podman 5\.3 or newer with pasta/);
   assert.equal(p.step, undefined);
   assert.equal(
     (await findingsFor(healthy())).findings.some((f) => f.id === "podman.runtime"),
     false,
   );
+});
+
+test("podman without docker: docker.cli is still the error, and the podman finding gives the setting, says that Docker errors do not apply and that the exit code stays 1", async () => {
+  const s = healthy();
+  for (const k of Object.keys(s)) if (k.startsWith("docker")) delete s[k];
+  s["podman --version"] = ok("podman version 5.7.0\n");
+  const { findings } = await findingsFor(s);
+  assert.equal(get(findings, "docker.cli").severity, "error");
+  const p = get(findings, "podman.runtime");
+  assert.equal(p.severity, "info");
+  assert.match(p.message, /set sandbox\.backend to podman/);
+  assert.match(p.message, /Docker and image errors do not apply to Podman, and without Docker it still exits 1/);
+  assert.equal((await runPreflight([], { runner: new FakeProbeRunner(s), steps, host: host() })).code, 1);
 });
 
 const labelFor = (ref: string) => `docker image inspect --format {{ index .Config.Labels "org.opencontainers.image.revision" }} ${ref}`;

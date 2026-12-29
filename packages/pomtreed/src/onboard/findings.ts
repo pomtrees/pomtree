@@ -1,6 +1,6 @@
 // Pure evaluation of the preflight observations into findings. Every non-ok finding names the onboarding step that fixes it
 // (steps.ts is the one source of fix text); needsRoot and network come from that step.
-import { engineDisplayName } from "@pomtree/sandbox-docker";
+import { engineDisplayName, PODMAN_EGRESS_MIN_MAJOR, PODMAN_EGRESS_MIN_MINOR } from "@pomtree/sandbox-docker";
 import { evaluateGitVersion } from "@pomtree/workspace-git";
 import { revisionMismatch } from "../revision.ts";
 import { EGRESS_PROXY_PATH, type Observations } from "./probes.ts";
@@ -151,7 +151,12 @@ export function evaluateObservations(o: Observations, steps: readonly Onboarding
     if (o.engine.buildx === false) add(`${engine.id}.buildx`, "error", `${b} buildx is missing (the agent image build needs it)`, "install-docker");
     else if (o.engine.buildx === true) add(`${engine.id}.buildx`, "ok", `${b} buildx is available`);
   }
-  if (o.podman !== null) add("podman.runtime", "info", `${o.podman} found; Podman is not validated as a runtime for pomtree`);
+  if (o.podman !== null)
+    add(
+      "podman.runtime",
+      "info",
+      `${o.podman} found; pomtree can also run agents on Podman: set sandbox.backend to podman. Agents with network access then need rootless Podman ${PODMAN_EGRESS_MIN_MAJOR}.${PODMAN_EGRESS_MIN_MINOR} or newer with pasta networking. Preflight checks only Docker: its Docker and image errors do not apply to Podman, and without Docker it still exits 1`,
+    );
 
   // the images the sandbox starts: a missing one, or an egress image without the proxy, fails the agent start, so it blocks;
   // a revision that differs from the checkout or is unlabelled only warns

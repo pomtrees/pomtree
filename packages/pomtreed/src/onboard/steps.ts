@@ -143,7 +143,7 @@ export function onboardingSteps(facts: SetupFacts): OnboardingStep[] {
       id: "install-docker",
       title: "Install Docker",
       prose:
-        "Install [Docker Engine](https://docs.docker.com/engine/install/) on Linux or Docker Desktop on macOS. The `docker` CLI must be on `PATH`, and the buildx plugin is required because the agent image build uses it. Install Docker before adding a user to the `docker` group: installing Docker Engine creates that group. If preflight finds Podman instead, it reports it as not validated.",
+        "Install [Docker Engine](https://docs.docker.com/engine/install/) on Linux or Docker Desktop on macOS. The `docker` CLI must be on `PATH`, and the buildx plugin is required because the agent image build uses it. Install Docker before adding a user to the `docker` group: installing Docker Engine creates that group. If preflight finds Podman, it names the setting that selects it instead of Docker.",
       commands: [
         { run: "docker buildx version", note: "checks the buildx plugin" },
         { run: "docker version", note: "checks the CLI and, once started, the daemon" },
