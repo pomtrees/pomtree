@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { imageMissingMessage } from "@pomtree/agent-image";
 import { formatDuration, GUARDRAILS, onboardingSteps, troubleshooting, type SetupFacts, type StepCommand, STEP_IDS, setupFacts, stepById } from "./steps.ts";
 
 const FACTS: SetupFacts = { nodeRange: ">=99", pnpmVersion: "9.9.9", minGit: "8.8.8", defaultImage: "example/agent:tag" };
@@ -172,6 +173,21 @@ test("install-docker says preflight names the setting that selects Podman, not t
   const { prose } = stepById(steps, "install-docker");
   assert.match(prose, /If preflight finds Podman, it names the setting that selects it/);
   assert.doesNotMatch(prose, /not validated/);
+});
+
+test("the install, start, build and daemon steps give the Podman route in prose, and no Podman command reaches preflight's Docker fix hints", () => {
+  const prose = (id: (typeof STEP_IDS)[number]) => stepById(steps, id).prose;
+  assert.match(prose("install-docker"), /set the sandbox backend to `podman`/);
+  assert.match(prose("install-docker"), /docs\/validation\.md#results/);
+  assert.match(prose("start-docker"), /systemctl --user start podman\.socket/);
+  assert.match(prose("start-docker"), /podman machine start/);
+  const configure = `${steps.findIndex((s) => s.id === "configure") + 1}`;
+  assert.ok(prose("install-docker").includes(`[step ${configure}](#${configure}-answer-the-setup-questions)`), "the link follows the step's number");
+  assert.match(prose("start-daemon"), /requires the Docker service and the `docker` group, so with Podman do not use it: run the daemon in the foreground/);
+  // the build command is the one the image build itself prints when the image is missing from Podman's store
+  const build = /build it with: (.+)$/.exec(imageMissingMessage("podman", FACTS.defaultImage, "full"))?.[1];
+  assert.ok(build !== undefined && prose("build-image").includes(`\`${build}\``), build);
+  for (const s of steps) for (const c of s.commands) assert.doesNotMatch(c.run, /podman/i, s.id);
 });
 
 test("start-docker offers the optional docker group command with its root, confirm and re-login caveats", () => {
