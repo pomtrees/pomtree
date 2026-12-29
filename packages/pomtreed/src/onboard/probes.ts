@@ -78,7 +78,7 @@ export interface Observations {
   pnpmUnresolved: boolean; // pnpm (or corepack's shim) is on PATH but gave no version offline: the pinned pnpm is not downloaded yet
   // The selected engine's CLI version, whether its daemon or service answers, and (Docker only) whether buildx is present.
   engine: { profile: EngineProfile; version: string | null; daemon: boolean; buildx: boolean | null };
-  podman: string | null; // `podman --version` when the selected engine is Docker (reported as not validated); null otherwise
+  podman: string | null; // `podman --version` when the selected engine is Docker (reported as an alternative); null otherwise
   images: { agent: ImageObs; egress: ImageObs; egressDefaulted: boolean };
   checkoutRevision: string | undefined;
   stateVisible: { state: StateVisible; why: string };

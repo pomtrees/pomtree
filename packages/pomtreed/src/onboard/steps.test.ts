@@ -168,6 +168,12 @@ test("enable-pnpm: the version note does not promise the pinned pnpm before the 
   assert.match(step.prose, /Run exactly one of the three `corepack enable` variants/);
 });
 
+test("install-docker says preflight names the setting that selects Podman, not that Podman is unvalidated", () => {
+  const { prose } = stepById(steps, "install-docker");
+  assert.match(prose, /If preflight finds Podman, it names the setting that selects it/);
+  assert.doesNotMatch(prose, /not validated/);
+});
+
 test("start-docker offers the optional docker group command with its root, confirm and re-login caveats", () => {
   const step = stepById(onboardingSteps(FACTS), "start-docker");
   const cmd = step.commands.find((c) => c.run === 'sudo usermod -aG docker "$USER"');
