@@ -30,20 +30,6 @@ export const API_KEY_CREDENTIAL = "apiKey";
 export const API_KEY_FILE_ENV = secretFileEnv(sandboxCredentialEnv(BACKEND_ID, API_KEY_CREDENTIAL));
 const API_KEY_HEADER = "x-api-key";
 
-// Inferred, not documented: the most entries one v2 list page returns. A page this full may be truncated.
-export const E2B_LIST_PAGE_SIZE = 100;
-
-// A list answer that may be missing entries. Fails closed: reconcile and dedup must never act on a partial listing.
-export class E2BListTruncatedError extends SandboxUnavailableError {
-  override name = "E2BListTruncatedError";
-  constructor(count: number) {
-    super(
-      "provider-outage",
-      `E2B returned ${count} sandboxes in one list page, the most one page holds (${E2B_LIST_PAGE_SIZE}, inferred), so the listing may be truncated and pomtree refuses to act on it; kill sandboxes this account no longer needs until fewer than ${E2B_LIST_PAGE_SIZE} carry pomtree metadata`,
-    );
-  }
-}
-
 export class E2BApiError extends Error {
   override name = "E2BApiError";
   status: number;
@@ -179,22 +165,25 @@ export class E2BApi {
   }
 
   // Every sandbox whose metadata carries all of `selector`.
-  // TODO(e2b-list-pagination): the research notes do not document the v2 list's paging fields; current behavior: one page is read,
-  // and a full page (E2B_LIST_PAGE_SIZE entries) fails closed with E2BListTruncatedError, since entries may be missing.
   async list(selector: Readonly<Record<string, string>>): Promise<E2BSandboxInfo[]> {
     const path = "/v2/sandboxes";
-    const res = await this.#call("GET", `${path}?metadata=${encodeURIComponent(metadataQuery(selector))}`);
-    if (res.status < 200 || res.status > 299) this.#fail("GET", path, res);
-    const v = this.#json("GET", path, res);
-    if (!Array.isArray(v)) {
-      throw new E2BApiError(
-        `E2B GET ${path} did not return a bare JSON array (the shape this adapter reads; a paged envelope would hide entries); check sandbox.e2b.baseUrl, or update the adapter to the paged list format`,
-        res.status,
-        "no",
-      );
+    const query = new URLSearchParams({ metadata: metadataQuery(selector) });
+    const seen = new Set<string>();
+    const items: E2BSandboxInfo[] = [];
+    for (;;) {
+      const res = await this.#call("GET", `${path}?${query}`);
+      if (res.status < 200 || res.status > 299) this.#fail("GET", path, res);
+      const page = this.#json("GET", path, res);
+      if (!Array.isArray(page)) {
+        throw new E2BApiError(`E2B GET ${path} did not return a bare JSON array; check that sandbox.e2b.baseUrl points at the E2B API`, res.status, "no");
+      }
+      for (const item of page) items.push(this.#info("GET", path, item));
+      const next = res.headers["x-next-token"];
+      if (!next) return items;
+      if (seen.has(next)) throw new SandboxUnavailableError("provider-outage", "E2B repeated a sandbox list cursor; the listing is incomplete, retry later");
+      seen.add(next);
+      query.set("nextToken", next);
     }
-    if (v.length >= E2B_LIST_PAGE_SIZE) throw new E2BListTruncatedError(v.length);
-    return v.map((item) => this.#info("GET", path, item));
   }
 
   async get(sandboxID: string): Promise<E2BSandboxInfo | null> {
